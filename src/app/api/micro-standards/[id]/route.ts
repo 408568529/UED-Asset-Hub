@@ -22,3 +22,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json(await markdownKnowledgeWriteService.update(id, { ...input, documentType: "micro-spec" }));
   } catch (e) { return NextResponse.json({ message: e instanceof Error ? e.message : "保存失败。" }, { status: 409 }); }
 }
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!isAdminRequest(request)) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+  try {
+    const result = await markdownKnowledgeWriteService.deleteMicroSpec((await params).id);
+    return result.deleted ? NextResponse.json(result) : NextResponse.json({ message: "该微规范已不存在。" }, { status: 404 });
+  } catch (e) {
+    return NextResponse.json({ message: e instanceof Error ? e.message : "删除失败。" }, { status: 409 });
+  }
+}

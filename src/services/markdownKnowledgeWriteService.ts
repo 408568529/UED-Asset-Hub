@@ -121,6 +121,26 @@ export function titleFromMarkdownFileName(fileName: string) {
 }
 
 export const markdownKnowledgeWriteService = {
+  async deleteMicroSpec(id: string): Promise<{ deleted: boolean; warning?: string }> {
+    assertMarkdownKnowledgeDocumentId(id);
+    if (independentMicroStandards) return { deleted: await microStore().deleteDocument(id) };
+    const metadata = await markdownKnowledgeService.readMetadata(id);
+    if (metadata?.documentType !== "micro-spec") return { deleted: false };
+    const removedDirectory = path.join(KNOWLEDGE_DIR, `.deleted-${randomUUID()}`);
+    try {
+      await fs.rename(path.join(KNOWLEDGE_DIR, id), removedDirectory);
+    } catch (error) {
+      if (isMissing(error)) return { deleted: false };
+      throw error;
+    }
+    try {
+      await fs.rm(removedDirectory, { recursive: true });
+      return { deleted: true };
+    } catch {
+      return { deleted: true, warning: "微规范已从列表移除，但未能清理存储中的文件。" };
+    }
+  },
+
   async create(input: MarkdownKnowledgeInput): Promise<MarkdownKnowledgeDocument> {
     const normalized = validateInput(input);
     if (normalized.documentType === "micro-spec" && independentMicroStandards) {

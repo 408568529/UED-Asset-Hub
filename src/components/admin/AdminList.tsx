@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DeleteConfirmDialog } from "@/components/admin/DeleteConfirmDialog";
+import { TrainingDeleteDialog } from "@/components/training/TrainingDeleteDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -34,6 +35,7 @@ type AdminAssetRow = {
   viewHref: string;
   editHref: string;
   deleteApi?: string;
+  trainingSourceMode?: TrainingVideo["sourceMode"];
   meta?: string;
 };
 
@@ -64,6 +66,7 @@ function toRows(markdownKnowledge: MarkdownKnowledgeMetadata[], products: Produc
       createdAt: document.createdAt,
       viewHref: `/knowledge?asset=${encodeURIComponent(`${document.documentType}:${document.id}`)}`,
       editHref: `/admin/knowledge/${encodeURIComponent(document.id)}/edit`,
+      deleteApi: document.documentType === "micro-spec" ? `/api/micro-standards/${encodeURIComponent(document.id)}` : undefined,
       meta: document.documentType === "micro-spec" ? `Topic：${document.specTopic} · Scope：${document.relatedScopes.join(", ")}` : undefined
     })),
     ...products.map((product) => ({
@@ -156,7 +159,8 @@ function toRows(markdownKnowledge: MarkdownKnowledgeMetadata[], products: Produc
       createdAt: video.createdAt,
       viewHref: `/training/${video.id}`,
       editHref: "/admin/training",
-      deleteApi: undefined,
+      deleteApi: `/api/training/videos/${encodeURIComponent(video.id)}`,
+      trainingSourceMode: video.sourceMode,
       meta: `${video.groupName}${video.speaker ? ` · ${video.speaker}` : ""}`
     }))
   ];
@@ -191,6 +195,8 @@ export function AdminList({
   const [keyword, setKeyword] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("latest");
   const [deleteTarget, setDeleteTarget] = useState<AdminAssetRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const rows = useMemo(() => {
     const lowerKeyword = keyword.trim().toLowerCase();
@@ -207,14 +213,34 @@ export function AdminList({
       });
   }, [category, components, fonts, keyword, markdownKnowledge, products, prompts, skills, sops, sortMode, training]);
 
-  async function confirmDelete() {
-    if (!deleteTarget) return;
-    if (!deleteTarget.deleteApi) return;
-    const response = await fetch(deleteTarget.deleteApi, { method: "DELETE" });
-    const result = (await response.json()) as { warning?: string };
-    setMessage(result.warning ?? "");
+  function cancelDelete() {
+    if (deleting) return;
     setDeleteTarget(null);
-    router.refresh();
+    setDeleteError("");
+  }
+
+  async function confirmDelete(deleteFile = false) {
+    if (!deleteTarget?.deleteApi || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    setMessage("");
+    const url = deleteTarget.category === "training" ? `${deleteTarget.deleteApi}?deleteFile=${deleteFile}` : deleteTarget.deleteApi;
+    try {
+      const response = await fetch(url, { method: "DELETE" });
+      const result = (await response.json().catch(() => ({}))) as { deleted?: boolean; warning?: string; message?: string };
+      if (!response.ok || result.deleted !== true) {
+        setDeleteError(response.status === 401 ? "登录已失效，请重新登录后再试。" : result.message ?? "删除失败，请刷新列表后重试。");
+        if (response.status === 404 || result.deleted === false) router.refresh();
+        return;
+      }
+      setMessage(result.warning ?? "");
+      setDeleteTarget(null);
+      router.refresh();
+    } catch {
+      setDeleteError("未能确认删除结果，请刷新列表后重试。");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
@@ -253,7 +279,7 @@ export function AdminList({
         </div>
       </div>
 
-      {message ? <p className="mb-4 text-sm text-red-600">{message}</p> : null}
+      {message ? <p role="status" className="mb-4 text-sm text-red-600">{message}</p> : null}
 
       <div className="admin-asset-table border border-border bg-[hsl(var(--surface-raised))]">
         <div className="hidden border-b border-border bg-[hsl(var(--surface-subtle)/0.46)] px-5 py-3 md:grid md:grid-cols-[minmax(0,1fr)_8.5rem_7.5rem_10rem] md:items-center md:gap-5">
@@ -283,7 +309,11 @@ export function AdminList({
       {!rows.length ? <p className="border-b border-foreground/10 py-8 text-sm text-muted-foreground">没有符合条件的资产。</p> : null}
 
       {deleteTarget ? (
-        <DeleteConfirmDialog assetName={deleteTarget.title} onCancel={() => setDeleteTarget(null)} onConfirm={confirmDelete} />
+        deleteTarget.trainingSourceMode ? (
+          <TrainingDeleteDialog title={deleteTarget.title} sourceMode={deleteTarget.trainingSourceMode} pending={deleting} error={deleteError} onCancel={cancelDelete} onConfirm={confirmDelete} />
+        ) : (
+          <DeleteConfirmDialog assetName={deleteTarget.title} pending={deleting} error={deleteError} onCancel={cancelDelete} onConfirm={() => confirmDelete()} />
+        )
       ) : null}
 
       {category === "all" ? children : null}

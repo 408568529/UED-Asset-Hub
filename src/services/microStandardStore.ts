@@ -185,6 +185,20 @@ export class MicroStandardStore {
       return document;
     });
   }
+  async deleteDocument(id: string) {
+    return this.locked(async () => {
+      const before = await this.readIndex();
+      if (!Object.hasOwn(before.documents, id)) return false;
+      const entry = before.documents[id];
+      await this.topicExists(entry.metadata.specTopic!);
+      const content = await this.regular(path.join(this.root, entry.file));
+      if (content === null || microSha(content) !== entry.sha256) throw Error("微规范正文缺失或校验失败。");
+      const after = structuredClone(before);
+      delete after.documents[id];
+      await this.commit(before, after, [{ file: entry.file, content: null }]);
+      return true;
+    });
+  }
   async topic(action: "create" | "rename" | "delete", name: string, next?: string) {
     return this.locked(async () => {
       microSegment(name); if (next !== undefined) microSegment(next);
